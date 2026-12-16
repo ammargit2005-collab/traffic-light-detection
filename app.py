@@ -19,11 +19,11 @@ BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_MODEL_PATH = (
     BASE_DIR / "runs" / "traffic_light_v1-2" / "weights" / "best.pt"
 )
-FALLBACK_MODEL_PATH = BASE_DIR / "best.pt"
+FALLBACK_MODEL_PATH = BASE_DIR / "best.pt" 
 
-model_path = (
-    DEFAULT_MODEL_PATH if DEFAULT_MODEL_PATH.exists() else FALLBACK_MODEL_PATH
-)
+model_path = DEFAULT_MODEL_PATH
+
+DEFAULT_MODEL_PATH = BASE_DIR / "runs" / "traffic_light_v1-3" / "weights" / "best.pt"
 
 
 @st.cache_resource

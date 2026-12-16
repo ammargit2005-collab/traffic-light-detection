@@ -4,8 +4,8 @@ def main():
     model = YOLO("yolo11n.pt")
     model.train(
         data="D:/traffic-light-detection/data/data.yaml",
-        epochs=20,
-        imgsz=416,
+        epochs=50,
+        imgsz=640,
         batch=4,
         device="cpu",
         workers=0,
