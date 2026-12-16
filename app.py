@@ -1,12 +1,12 @@
 from pathlib import Path
+import cv2
 import numpy as np
 from PIL import Image
 import streamlit as st
 from ultralytics import YOLO
 
 st.set_page_config(
-    page_title="Smart Traffic Light Detection",
-    page_icon="🚦",
+    page_title="Smart Traffic Light Detection (YOLOv11)",
     layout="wide",
 )
 
@@ -17,88 +17,116 @@ st.write(
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_MODEL_PATH = (
-    BASE_DIR / "runs" / "traffic_light_v1-2" / "weights" / "best.pt"
+    BASE_DIR / "runs" / "traffic_light_v1-3" / "weights" / "best.pt"
 )
-FALLBACK_MODEL_PATH = BASE_DIR / "best.pt" 
+FALLBACK_MODEL_PATH = BASE_DIR / "best.pt"
 
-model_path = DEFAULT_MODEL_PATH
 
-DEFAULT_MODEL_PATH = BASE_DIR / "runs" / "traffic_light_v1-3" / "weights" / "best.pt"
+def resolve_model_path(custom_path_text: str) -> Path:
+    cleaned = custom_path_text.strip()
+    if cleaned:
+        candidate = Path(cleaned)
+        if not candidate.is_absolute():
+            candidate = BASE_DIR / candidate
+        return candidate
+
+    if DEFAULT_MODEL_PATH.exists():
+        return DEFAULT_MODEL_PATH
+    return FALLBACK_MODEL_PATH
 
 
 @st.cache_resource
-def load_model(path):
-  return YOLO(str(path))
+def load_model(path_str: str) -> YOLO:
+    return YOLO(path_str)
 
+
+with st.sidebar:
+    st.header("إعدادات الاكتشاف ⚙️")
+    conf_threshold = st.slider(
+        "Confidence Threshold",
+        min_value=0.01,
+        max_value=1.00,
+        value=0.10,
+        step=0.01,
+    )
+    img_size = st.selectbox(
+        "Image Size (imgsz)",
+        options=[416, 640, 800],
+        index=1,
+    )
+    custom_model_input = st.text_input(
+        "مسار ملف الأوزان (.pt) اختياري",
+        value="",
+        placeholder="مثال: runs/traffic_light_v1-3/weights/best.pt",
+    )
+
+model_path = resolve_model_path(custom_model_input)
 
 if not model_path.exists():
-  st.error(f"ملف الموديل غير موجود في المسار: {model_path}")
-  st.stop()
+    st.error(
+        f"لم يتم العثور على ملف الأوزان في المسار: `{model_path}`. "
+        "تأكد من وجود ملف `best.pt` أو ارفع التدريب على GitHub."
+    )
+    st.stop()
 
-model = load_model(model_path)
-
-st.sidebar.header("⚙️ إعدادات الاكتشاف")
-conf_threshold = st.sidebar.slider(
-    "Confidence Threshold",
-    min_value=0.05,
-    max_value=0.95,
-    value=0.25,
-    step=0.05,
-)
-img_size = st.sidebar.selectbox(
-    "Image Size (imgsz)", options=[416, 640], index=0
-)
+try:
+    model = load_model(str(model_path))
+except Exception as exc:
+    st.error(f"حدث خطأ أثناء تحميل النموذج: {exc}")
+    st.stop()
 
 uploaded_file = st.file_uploader(
-    "اختر صورة (JPG, JPEG, PNG)", type=["jpg", "jpeg", "png"]
+    "اختر صورة (JPG, JPEG, PNG, WEBP)",
+    type=["jpg", "jpeg", "png", "webp"],
 )
 
-image = None
 if uploaded_file is not None:
-  image = Image.open(uploaded_file).convert("RGB")
-else:
-  test_dir = BASE_DIR / "data" / "test" / "images"
-  if test_dir.exists():
-    sample_images = sorted(
-        list(test_dir.glob("*.jpg")) + list(test_dir.glob("*.png"))
-    )
-    if sample_images:
-      sample_names = ["اختر صورة من مجلد الاختبار للتجربة..."] + [
-          p.name for p in sample_images[:30]
-      ]
-      selected_sample = st.selectbox(
-          "أو جرّب صورة جاهزة من بيانات الاختبار:", sample_names
-      )
-      if selected_sample != sample_names[0]:
-        image = Image.open(test_dir / selected_sample).convert("RGB")
+    image = Image.open(uploaded_file).convert("RGB")
+    img_array = np.array(image)
+    bgr_image = cv2.cvtColor(img_array, cv2.COLOR_RGB2BGR)
 
-if image is not None:
-  col1, col2 = st.columns(2)
-  with col1:
-    st.subheader("الصورة الأصلية")
-    st.image(image, use_container_width=True)
+    with st.spinner("جاري تحليل الصورة واكتشاف إشارات المرور..."):
+        results = model.predict(
+            source=bgr_image,
+            conf=conf_threshold,
+            imgsz=img_size,
+            verbose=False,
+        )
 
-  with st.spinner("جاري تحليل الصورة..."):
-    results = model.predict(
-        source=np.array(image), conf=conf_threshold, imgsz=img_size, device="cpu"
-    )
-    annotated_bgr = results[0].plot()
-    annotated_rgb = annotated_bgr[:, :, ::-1]
+    result = results[0]
+    annotated_bgr = result.plot()
+    annotated_rgb = cv2.cvtColor(annotated_bgr, cv2.COLOR_BGR2RGB)
 
-  with col2:
-    st.subheader("نتيجة الاكتشاف")
-    st.image(annotated_rgb, use_container_width=True)
+    col1, col2 = st.columns(2)
+    with col1:
+        st.subheader("الصورة الأصلية")
+        st.image(image, width="stretch")
 
-  boxes = results[0].boxes
-  st.subheader("📋 تفاصيل الإشارات المكتشفة")
-  if boxes is not None and len(boxes) > 0:
-    for i, box in enumerate(boxes, start=1):
-      cls_id = int(box.cls[0])
-      cls_name = model.names.get(cls_id, str(cls_id))
-      conf = float(box.conf[0])
-      st.success(f"**{i}. {cls_name}** — نسبة الثقة: `{conf:.2%}`")
-  else:
-    st.warning(
-        "لم يتم اكتشاف أي إشارة مرور عند مستوى الثقة الحالي. جرّب تقليل"
-        " Confidence Threshold من القائمة الجانبية."
-    )
+    with col2:
+        st.subheader("نتيجة الاكتشاف")
+        st.image(annotated_rgb, width="stretch")
+
+    st.subheader("تفاصيل الإشارات المكتشفة 📋")
+    boxes = result.boxes
+
+    if boxes is None or len(boxes) == 0:
+        st.warning(
+            "لم يتم اكتشاف أي إشارة مرور عند مستوى الثقة الحالي. جرّب تقليل "
+            "`Confidence Threshold` أو تجربة صورة أوضح من مجموعة البيانات."
+        )
+    else:
+        names = result.names
+        detections = []
+        for box in boxes:
+            cls_id = int(box.cls[0].item())
+            conf_val = float(box.conf[0].item())
+            label = names.get(cls_id, str(cls_id)) if isinstance(names, dict) else names[cls_id]
+            detections.append(
+                {
+                    "Class": label,
+                    "Confidence": f"{conf_val:.2%}",
+                }
+            )
+
+        st.success(f"تم اكتشاف {len(detections)} إشارة مرور.")
+        st.table(detections)
